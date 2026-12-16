@@ -1,0 +1,6 @@
+{
+  "name": "TattooFlow",
+  "description": "Private luxury tattoo studio management app for bookings, clients, artists, finance, inventory, and design library.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

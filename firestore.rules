@@ -1,0 +1,543 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberUids(list) {
+      return list is list &&
+        list.size() >= 1 &&
+        list.size() <= 25 &&
+        list[0] is string;
+    }
+
+    function isValidStringList(list, maxLen) {
+      return list is list &&
+        list.size() <= maxLen &&
+        (list.size() == 0 || list[0] is string);
+    }
+
+    function isActiveStudioMember(studioId) {
+      return exists(/databases/$(database)/documents/studios/$(studioId)/members/$(request.auth.uid)) ||
+        existsAfter(/databases/$(database)/documents/studios/$(studioId)/members/$(request.auth.uid));
+    }
+
+    function memberDoc(studioId) {
+      return get(/databases/$(database)/documents/studios/$(studioId)/members/$(request.auth.uid));
+    }
+
+    function isStudioOwner(studioId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/studios/$(studioId)/members/$(request.auth.uid)) &&
+        memberDoc(studioId).data.active == true &&
+        memberDoc(studioId).data.role == 'OWNER';
+    }
+
+    function isStudioManagerOrOwner(studioId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/studios/$(studioId)/members/$(request.auth.uid)) &&
+        memberDoc(studioId).data.active == true &&
+        memberDoc(studioId).data.role in ['OWNER', 'MANAGER'];
+    }
+
+    // --- Validation Helpers ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && isValidId(data.userId) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.preferredLanguage in ['en', 'my', 'th'] &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+        (!('activeStudioId' in data) || (data.activeStudioId is string && data.activeStudioId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudio(data) {
+      return data.ownerId is string && isValidId(data.ownerId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.currency in ['USD', 'THB', 'MMK', 'SGD', 'EUR', 'GBP'] &&
+        data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 64 &&
+        data.defaultLanguage in ['en', 'my', 'th'] &&
+        data.defaultDepositPercent is int && data.defaultDepositPercent >= 0 && data.defaultDepositPercent <= 100 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 200)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('logoUri' in data) || (data.logoUri is string && data.logoUri.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStudioMember(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        data.userId is string && isValidId(data.userId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.role in ['OWNER', 'MANAGER', 'ARTIST', 'STAFF'] &&
+        data.active is bool &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidArtist(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.specialization is string && data.specialization.size() >= 1 && data.specialization.size() <= 100 &&
+        data.commissionPercent is number && data.commissionPercent >= 0 && data.commissionPercent <= 100 &&
+        data.workDays is string && data.workDays.size() >= 1 && data.workDays.size() <= 60 &&
+        data.workHours is string && data.workHours.size() >= 1 && data.workHours.size() <= 60 &&
+        data.available is bool &&
+        (!('userId' in data) || (data.userId is string && data.userId.size() <= 128)) &&
+        (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('avatarUri' in data) || (data.avatarUri is string && data.avatarUri.size() <= 500)) &&
+        (!('portfolioNotes' in data) || (data.portfolioNotes is string && data.portfolioNotes.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCustomer(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.phone is string && data.phone.size() >= 1 && data.phone.size() <= 40 &&
+        isValidStringList(data.referenceImageUris, 10) &&
+        data.totalSpent is number && data.totalSpent >= 0 &&
+        data.visitCount is int && data.visitCount >= 0 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 30)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBooking(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.customerId is string && isValidId(data.customerId) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        data.artistId is string && isValidId(data.artistId) &&
+        data.artistName is string && data.artistName.size() >= 1 && data.artistName.size() <= 80 &&
+        data.tattooTitle is string && data.tattooTitle.size() >= 1 && data.tattooTitle.size() <= 120 &&
+        data.placement is string && data.placement.size() >= 1 && data.placement.size() <= 80 &&
+        data.startEpochMillis is int && data.startEpochMillis > 0 &&
+        data.durationMinutes is int && data.durationMinutes >= 15 && data.durationMinutes <= 720 &&
+        data.totalPrice is number && data.totalPrice >= 0 &&
+        data.depositRequired is number && data.depositRequired >= 0 &&
+        data.paidAmount is number && data.paidAmount >= 0 &&
+        data.status in ['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'] &&
+        (!('tattooDescription' in data) || (data.tattooDescription is string && data.tattooDescription.size() <= 500)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        (!('linkedDesignId' in data) || (data.linkedDesignId is string && data.linkedDesignId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPayment(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+        data.amount is number && data.amount > 0 &&
+        data.paymentType in ['DEPOSIT', 'BALANCE', 'FULL', 'REFUND'] &&
+        data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'CARD', 'OTHER'] &&
+        data.recordedEpochMillis is int && data.recordedEpochMillis > 0 &&
+        (!('bookingId' in data) || (data.bookingId is string && data.bookingId.size() <= 128)) &&
+        (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+        (!('artistId' in data) || (data.artistId is string && data.artistId.size() <= 128)) &&
+        (!('artistName' in data) || (data.artistName is string && data.artistName.size() <= 80)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidExpense(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.category in ['SUPPLIES', 'RENT', 'UTILITIES', 'MARKETING', 'EQUIPMENT', 'OTHER'] &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.amount is number && data.amount > 0 &&
+        data.expenseEpochMillis is int && data.expenseEpochMillis > 0 &&
+        (!('vendor' in data) || (data.vendor is string && data.vendor.size() <= 80)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDesign(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 50 &&
+        isValidStringList(data.tags, 10) &&
+        data.favorite is bool &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('imageUri' in data) || (data.imageUri is string && data.imageUri.size() <= 500)) &&
+        (!('linkedBookingId' in data) || (data.linkedBookingId is string && data.linkedBookingId.size() <= 128)) &&
+        (!('linkedCustomerId' in data) || (data.linkedCustomerId is string && data.linkedCustomerId.size() <= 128)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInventoryItem(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.quantity is int && data.quantity >= 0 &&
+        data.minStockAlert is int && data.minStockAlert >= 0 &&
+        data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+        data.unitCost is number && data.unitCost >= 0 &&
+        (!('supplier' in data) || (data.supplier is string && data.supplier.size() <= 80)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInventoryTransaction(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.itemId is string && isValidId(data.itemId) &&
+        data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+        data.delta is int && data.delta != 0 &&
+        data.resultingQuantity is int && data.resultingQuantity >= 0 &&
+        data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 200 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidActivityLog(data) {
+      return data.studioId is string && isValidId(data.studioId) &&
+        isValidMemberUids(data.memberUids) &&
+        data.createdBy is string && isValidId(data.createdBy) &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 40 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 40 &&
+        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        request.auth.uid == userId &&
+        incoming().userId == request.auth.uid &&
+        incoming().keys().hasAll(['userId', 'displayName', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'photoUrl', 'activeStudioId', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        isValidUserProfile(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'activeStudioId', 'preferredLanguage', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /studios/{studioId} {
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      allow get: if isSignedIn() && isValidId(studioId) && request.auth.uid in resource.data.memberUids;
+      allow create: if isSignedIn() &&
+        isValidId(studioId) &&
+        incoming().ownerId == request.auth.uid &&
+        request.auth.uid in incoming().memberUids &&
+        incoming().keys().hasAll(['ownerId', 'memberUids', 'name', 'currency', 'timezone', 'defaultLanguage', 'defaultDepositPercent', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['ownerId', 'memberUids', 'name', 'address', 'phone', 'email', 'currency', 'timezone', 'defaultLanguage', 'defaultDepositPercent', 'logoUri', 'createdAt', 'updatedAt']) &&
+        isValidStudio(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(studioId) &&
+        isValidStudio(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().ownerId in incoming().memberUids &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'address', 'phone', 'email', 'currency', 'timezone', 'defaultLanguage', 'defaultDepositPercent', 'logoUri', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(studioId) && existing().ownerId == request.auth.uid;
+
+      match /members/{memberId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(memberId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(memberId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'userId', 'memberUids', 'displayName', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'userId', 'memberUids', 'displayName', 'email', 'role', 'active', 'createdBy', 'createdAt', 'updatedAt']) &&
+          isValidStudioMember(incoming()) &&
+          (
+            (memberId == request.auth.uid && incoming().userId == request.auth.uid && incoming().role == 'OWNER' &&
+              getAfter(/databases/$(database)/documents/studios/$(studioId)).data.ownerId == request.auth.uid) ||
+            isStudioManagerOrOwner(studioId)
+          );
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(memberId) &&
+          isValidStudioMember(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().userId == existing().userId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          isStudioOwner(studioId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'displayName', 'email', 'role', 'active', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(memberId) && isStudioOwner(studioId) && existing().role != 'OWNER';
+      }
+
+      match /artists/{artistId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(artistId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(artistId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'name', 'specialization', 'commissionPercent', 'workDays', 'workHours', 'available', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'userId', 'name', 'specialization', 'bio', 'phone', 'commissionPercent', 'workDays', 'workHours', 'available', 'avatarUri', 'portfolioNotes', 'createdAt', 'updatedAt']) &&
+          isValidArtist(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(artistId) &&
+          isValidArtist(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          request.auth.uid in existing().memberUids &&
+          isActiveStudioMember(studioId) &&
+          (
+            (incoming().diff(existing()).affectedKeys().hasOnly(['available', 'workDays', 'workHours', 'bio', 'portfolioNotes', 'avatarUri', 'updatedAt'])) ||
+            (isStudioManagerOrOwner(studioId) && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'userId', 'name', 'specialization', 'bio', 'phone', 'commissionPercent', 'workDays', 'workHours', 'available', 'avatarUri', 'portfolioNotes', 'updatedAt']))
+          );
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(artistId) && request.auth.uid in existing().memberUids && isStudioManagerOrOwner(studioId);
+      }
+
+      match /customers/{customerId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(customerId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(customerId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'name', 'phone', 'referenceImageUris', 'totalSpent', 'visitCount', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'name', 'phone', 'email', 'dateOfBirth', 'notes', 'referenceImageUris', 'totalSpent', 'visitCount', 'createdAt', 'updatedAt']) &&
+          isValidCustomer(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(customerId) &&
+          isValidCustomer(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          request.auth.uid in existing().memberUids &&
+          isActiveStudioMember(studioId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'phone', 'email', 'dateOfBirth', 'notes', 'referenceImageUris', 'totalSpent', 'visitCount', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(customerId) && request.auth.uid in existing().memberUids && isStudioManagerOrOwner(studioId);
+      }
+
+      match /bookings/{bookingId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(bookingId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(bookingId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'customerId', 'customerName', 'artistId', 'artistName', 'tattooTitle', 'placement', 'startEpochMillis', 'durationMinutes', 'totalPrice', 'depositRequired', 'paidAmount', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'customerId', 'customerName', 'artistId', 'artistName', 'tattooTitle', 'tattooDescription', 'placement', 'startEpochMillis', 'durationMinutes', 'totalPrice', 'depositRequired', 'paidAmount', 'status', 'notes', 'linkedDesignId', 'createdAt', 'updatedAt']) &&
+          isValidBooking(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(bookingId) &&
+          isValidBooking(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          request.auth.uid in existing().memberUids &&
+          isActiveStudioMember(studioId) &&
+          (
+            // Terminal lock: completed/cancelled bookings require Manager/Owner to modify, except recording payment balance
+            (!(existing().status in ['COMPLETED', 'CANCELLED']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'customerId', 'customerName', 'artistId', 'artistName', 'tattooTitle', 'tattooDescription', 'placement', 'startEpochMillis', 'durationMinutes', 'totalPrice', 'depositRequired', 'paidAmount', 'status', 'notes', 'linkedDesignId', 'updatedAt'])) ||
+            (incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'updatedAt'])) ||
+            (isStudioManagerOrOwner(studioId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'customerId', 'customerName', 'artistId', 'artistName', 'tattooTitle', 'tattooDescription', 'placement', 'startEpochMillis', 'durationMinutes', 'totalPrice', 'depositRequired', 'paidAmount', 'status', 'notes', 'linkedDesignId', 'updatedAt']))
+          );
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(bookingId) && request.auth.uid in existing().memberUids && isStudioManagerOrOwner(studioId);
+      }
+
+      match /payments/{paymentId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(paymentId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(paymentId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'customerName', 'amount', 'paymentType', 'paymentMethod', 'recordedEpochMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'bookingId', 'customerId', 'customerName', 'artistId', 'artistName', 'amount', 'paymentType', 'paymentMethod', 'recordedEpochMillis', 'notes', 'createdAt', 'updatedAt']) &&
+          isValidPayment(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(paymentId) && request.auth.uid in existing().memberUids && isStudioOwner(studioId);
+      }
+
+      match /expenses/{expenseId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(expenseId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(expenseId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'category', 'title', 'amount', 'expenseEpochMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'category', 'title', 'amount', 'expenseEpochMillis', 'vendor', 'notes', 'createdAt', 'updatedAt']) &&
+          isValidExpense(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(expenseId) &&
+          isValidExpense(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          request.auth.uid in existing().memberUids &&
+          isStudioManagerOrOwner(studioId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'amount', 'expenseEpochMillis', 'vendor', 'notes', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(expenseId) && request.auth.uid in existing().memberUids && isStudioManagerOrOwner(studioId);
+      }
+
+      match /designs/{designId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(designId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(designId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'title', 'category', 'tags', 'favorite', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'title', 'category', 'tags', 'notes', 'imageUri', 'favorite', 'linkedBookingId', 'linkedCustomerId', 'createdAt', 'updatedAt']) &&
+          isValidDesign(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(designId) &&
+          isValidDesign(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          request.auth.uid in existing().memberUids &&
+          isActiveStudioMember(studioId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'title', 'category', 'tags', 'notes', 'imageUri', 'favorite', 'linkedBookingId', 'linkedCustomerId', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(designId) && request.auth.uid in existing().memberUids && isActiveStudioMember(studioId);
+      }
+
+      match /inventory_items/{itemId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(itemId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(itemId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'name', 'category', 'quantity', 'minStockAlert', 'unit', 'unitCost', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'name', 'category', 'quantity', 'minStockAlert', 'unit', 'unitCost', 'supplier', 'notes', 'createdAt', 'updatedAt']) &&
+          isValidInventoryItem(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(itemId) &&
+          isValidInventoryItem(incoming()) &&
+          incoming().studioId == existing().studioId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdAt == existing().createdAt &&
+          request.auth.uid in existing().memberUids &&
+          isActiveStudioMember(studioId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'name', 'category', 'quantity', 'minStockAlert', 'unit', 'unitCost', 'supplier', 'notes', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(studioId) && isValidId(itemId) && request.auth.uid in existing().memberUids && isStudioManagerOrOwner(studioId);
+      }
+
+      match /inventory_transactions/{txId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(txId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(txId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'itemId', 'itemName', 'delta', 'resultingQuantity', 'reason', 'createdAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'itemId', 'itemName', 'delta', 'resultingQuantity', 'reason', 'createdAt']) &&
+          isValidInventoryTransaction(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update, delete: if false;
+      }
+
+      match /activity_logs/{logId} {
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isSignedIn() && isValidId(studioId) && isValidId(logId) && request.auth.uid in resource.data.memberUids;
+        allow create: if isSignedIn() &&
+          isValidId(studioId) &&
+          isValidId(logId) &&
+          incoming().studioId == studioId &&
+          incoming().createdBy == request.auth.uid &&
+          request.auth.uid in incoming().memberUids &&
+          incoming().keys().hasAll(['studioId', 'memberUids', 'createdBy', 'actorName', 'actionType', 'summary', 'entityType', 'entityId', 'createdAt']) &&
+          incoming().keys().hasOnly(['studioId', 'memberUids', 'createdBy', 'actorName', 'actionType', 'summary', 'entityType', 'entityId', 'createdAt']) &&
+          isValidActivityLog(incoming()) &&
+          isActiveStudioMember(studioId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}
