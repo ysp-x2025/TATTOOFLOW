@@ -1,0 +1,86 @@
+name: Build Android APK (EAS)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  android-apk:
+    name: EAS Android Preview APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Verify EXPO_TOKEN secret is configured
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::error::Missing EXPO_TOKEN secret. Add it under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Run lint check
+        run: npm run lint --if-present
+
+      - name: Setup Expo and EAS CLI
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Build Android APK with EAS
+        id: eas_build
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          set -o pipefail
+          eas build \
+            --platform android \
+            --profile preview \
+            --non-interactive \
+            --wait \
+            --json | tee eas-build.json
+
+          BUILD_ID=$(jq -r '.[0].id // empty' eas-build.json)
+          BUILD_STATUS=$(jq -r '.[0].status // "UNKNOWN"' eas-build.json)
+          APK_URL=$(jq -r '.[0].artifacts.buildUrl // empty' eas-build.json)
+          BUILD_URL=$(jq -r '.[0].buildDetailsPageUrl // empty' eas-build.json)
+
+          echo "status=$BUILD_STATUS" >> "$GITHUB_OUTPUT"
+          echo "apk_url=$APK_URL" >> "$GITHUB_OUTPUT"
+          echo "build_url=$BUILD_URL" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### TattooFlow Android APK Build"
+            echo "- **Status:** $BUILD_STATUS"
+            [ -n "$BUILD_ID" ] && echo "- **Build ID:** $BUILD_ID"
+            [ -n "$BUILD_URL" ] && echo "- **EAS Build URL:** $BUILD_URL"
+            [ -n "$APK_URL" ] && echo "- **APK Download URL:** $APK_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$BUILD_STATUS" != "FINISHED" ] && [ "$BUILD_STATUS" != "finished" ]; then
+            echo "::error::EAS build failed with status: $BUILD_STATUS"
+            exit 1
+          fi
+
+      - name: Report failure
+        if: failure()
+        run: |
+          echo "::error::Android APK build failed. Check the EAS build logs and ensure EXPO_TOKEN, app.json (android.package), and eas.json (preview.android.buildType = apk) are valid."
